@@ -211,7 +211,7 @@ def test_main_json_shape(tmp_path, capsys):
     p = tmp_path / ".env"; p.write_text("A=1\nA=2\n", encoding="utf-8")
     main([str(p), "--json"])
     data = json.loads(capsys.readouterr().out)
-    assert set(data) == {"ok", "counts", "issues"}
+    assert set(data) == {"ok", "counts", "issues", "example"}
     assert data["ok"] is False and data["counts"]["error"] == 1
     assert set(data["issues"][0]) == {"line", "level", "code", "key", "message"}
 
@@ -228,3 +228,87 @@ def test_main_missing_example_is_clean(tmp_path, capsys):
     env = tmp_path / ".env"; env.write_text("A=1\n")
     assert main([str(env), "--example", str(tmp_path / "nope")]) == 2
     assert "no such file" in capsys.readouterr().err
+
+# --- sibling example auto-detection (0.2.0) ---
+from envcheck import find_example
+
+def _pair(tmp_path, example_name=".env.example"):
+    (tmp_path / ".env").write_text("A=1\n", encoding="utf-8")
+    (tmp_path / example_name).write_text("A=\nB=\n", encoding="utf-8")
+    return str(tmp_path / ".env")
+
+def test_find_example_prefers_env_example(tmp_path):
+    p = _pair(tmp_path)
+    (tmp_path / ".env.sample").write_text("C=\n", encoding="utf-8")
+    assert find_example(p).endswith(".env.example")
+
+def test_find_example_falls_back_to_sample(tmp_path):
+    p = _pair(tmp_path, ".env.sample")
+    assert find_example(p).endswith(".env.sample")
+
+def test_find_example_falls_back_to_template(tmp_path):
+    p = _pair(tmp_path, ".env.template")
+    assert find_example(p).endswith(".env.template")
+
+def test_find_example_none_when_absent(tmp_path):
+    (tmp_path / ".env").write_text("A=1\n", encoding="utf-8")
+    assert find_example(str(tmp_path / ".env")) is None
+
+def test_find_example_none_for_stdin():
+    assert find_example(None) is None
+
+def test_find_example_does_not_return_the_file_itself(tmp_path):
+    p = tmp_path / ".env.example"
+    p.write_text("A=\n", encoding="utf-8")
+    assert find_example(str(p)) is None
+
+def test_cli_auto_detects_sibling_example(tmp_path, capsys):
+    p = _pair(tmp_path)
+    rc = main([p])
+    out = capsys.readouterr().out
+    assert rc == 1                       # B is missing, and that is an error
+    assert "missing-key B" in out
+    assert "compared with" in out
+
+def test_cli_no_example_skips_comparison(tmp_path, capsys):
+    p = _pair(tmp_path)
+    assert main([p, "--no-example"]) == 0
+    out = capsys.readouterr().out
+    assert "missing-key" not in out and "compared with" not in out
+
+def test_cli_explicit_example_still_wins(tmp_path, capsys):
+    p = _pair(tmp_path)
+    other = tmp_path / "other.env"
+    other.write_text("Z=\n", encoding="utf-8")
+    assert main([p, "--example", str(other)]) == 1
+    out = capsys.readouterr().out
+    assert "missing-key Z" in out
+    assert "missing-key B" not in out
+    assert "compared with" not in out      # only announced when auto-detected
+
+def test_cli_example_and_no_example_conflict(tmp_path):
+    p = _pair(tmp_path)
+    with pytest.raises(SystemExit) as e:
+        main([p, "--example", str(tmp_path / ".env.example"), "--no-example"])
+    assert e.value.code == 2
+
+def test_cli_json_reports_example_path(tmp_path, capsys):
+    p = _pair(tmp_path)
+    main([p, "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert data["example"].endswith(".env.example")
+
+def test_cli_json_example_null_with_no_example(tmp_path, capsys):
+    p = _pair(tmp_path)
+    main([p, "--json", "--no-example"])
+    assert json.loads(capsys.readouterr().out)["example"] is None
+
+def test_cli_stdin_never_auto_detects(tmp_path, monkeypatch, capsys):
+    _pair(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    class _In:
+        buffer = __import__("io").BytesIO(b"A=1\n")
+    monkeypatch.setattr("sys.stdin", _In())
+    assert main([]) == 0
+    out = capsys.readouterr().out
+    assert "compared with" not in out and "missing-key" not in out
