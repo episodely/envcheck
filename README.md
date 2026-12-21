@@ -24,13 +24,16 @@ Or copy `envcheck.py` into your project, it has no dependencies.
 ## Usage
 
 ```
-python envcheck.py .env                          # lint one file
-python envcheck.py .env --example .env.example   # also compare keys
+python envcheck.py .env                          # lint, and compare with a sibling example if there is one
+python envcheck.py .env --example other.env      # compare with a specific file
+python envcheck.py .env --no-example             # lint one file only
 cat .env | python envcheck.py                    # read stdin
-python envcheck.py .env --example .env.example --json
+python envcheck.py .env --json
 ```
 
-Exit code is 1 when there is at least one `error`, so it fits CI. Warnings and notes alone exit 0. `--json` gives `{ok, counts, issues}` for tooling.
+When you name a file and do not pass `--example`, envcheck looks next to it for `.env.example`, then `.env.sample`, then `.env.template`, and compares against the first one it finds. It prints `compared with <path>` so the comparison is never silent. Reading stdin never auto-detects, and `--no-example` turns it off.
+
+Exit code is 1 when there is at least one `error`, so it fits CI. Warnings and notes alone exit 0. `--json` gives `{ok, counts, example, issues}` for tooling; `example` is the path compared against, or `null`.
 
 ## Checks
 
