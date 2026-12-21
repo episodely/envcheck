@@ -2,11 +2,30 @@
 
 Values are never printed, so the output is safe to paste into a bug report.
 """
-import re, sys, argparse, json
+import os, re, sys, argparse, json
 
 KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]*$")
 ASSIGN = re.compile(r"^([^=]*?)\s*=\s*(.*)$")
 QUOTES = "\"'"
+EXAMPLE_NAMES = (".env.example", ".env.sample", ".env.template")
+
+
+def find_example(path):
+    """Return a sibling example file for path, or None. Used when --example is not given."""
+    if not path:
+        return None
+    try:
+        here = os.path.abspath(path)
+    except (TypeError, ValueError):
+        return None
+    folder = os.path.dirname(here)
+    for name in EXAMPLE_NAMES:
+        candidate = os.path.join(folder, name)
+        if os.path.abspath(candidate) == here:
+            continue
+        if os.path.isfile(candidate):
+            return candidate
+    return None
 
 
 def _issues_for_value(key, val):
@@ -122,12 +141,19 @@ def read_input(path):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="envcheck", description="Lint a .env file, optionally against .env.example. Values are never printed.")
     ap.add_argument("file", nargs="?", help="the .env file (default: stdin)")
-    ap.add_argument("--example", metavar="PATH", help="compare against this example file")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--example", metavar="PATH", help="compare against this example file")
+    g.add_argument("--no-example", action="store_true", help="do not look for a sibling .env.example")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
+    example_path = a.example
+    auto_example = False
+    if not example_path and not a.no_example:
+        example_path = find_example(a.file)
+        auto_example = example_path is not None
     try:
         text = read_input(a.file)
-        example = read_input(a.example) if a.example else None
+        example = read_input(example_path) if example_path else None
     except ValueError as exc:
         print(f"envcheck: {exc}", file=sys.stderr)
         return 2
@@ -138,12 +164,15 @@ def main(argv=None):
             print(json.dumps({
                 "ok": counts["error"] == 0,
                 "counts": counts,
+                "example": example_path,
                 "issues": [dict(line=n, level=lv, code=c, key=k, message=m) for n, lv, c, k, m in issues],
             }, indent=2))
         else:
             for n, lv, c, k, m in issues:
                 where = f"{n:>4}" if n else "   -"
                 print(f"{where} [{lv}] {c}{' ' + k if k else ''}: {m}")
+            if auto_example:
+                print(f"compared with {example_path}")
             print(f"{counts['error']} error(s), {counts['warn']} warning(s), {counts['info']} note(s).")
     except BrokenPipeError:
         try:
